@@ -14,9 +14,20 @@ Inference stacks (`vLLM`, `SGLang`, `TensorRT-LLM`, `MLC-LLM`, and `Dynamo`) com
 | `xgrammar 0.2.9` | `uniqueItems: true` or `contains` / `minContains` | Compiles silently with zero enforcement while `llguidance` rejects unimplemented keywords | `GD003`, `GD004` |
 | `xgrammar 0.2.9` vs `llguidance 1.11.0` | `{"type": "integer", "minimum": 0}` and `{"type": "string"}` | Lexical RFC 8259 edge asymmetries (`-0` rejected on `minimum: 0` integers in `xgrammar`, `0x7F` DEL rejected in strings in `llguidance`, surfaced via `--strict-lexical`) | `GD006` |
 
+## 500-Schema MaskBench & MCPspec Differential Scoreboard
+
+In a CPU-only 500-schema stratified audit across `guidance-ai/jsonschemabench` (`MCPspec`, `BFCL`, `Glaiveai2K`, `Kubernetes`, `JsonSchemaStore`, `Github_*`, and `Snowplow`) completed in `53.44s` ([benchmarks/MASKBENCH_500_SCOREBOARD.md](benchmarks/MASKBENCH_500_SCOREBOARD.md)):
+
+- **Compile vs Step-Latency Crossover**: `llguidance 1.11.0` is **3.2x faster** at `p95` cold grammar compile (`4.15 ms` vs `13.46 ms`), while `xgrammar 0.2.9` is **9.0x faster** at median `p99` per-step bitmask fill (`9.95 us` vs `89.71 us`, `30.4x` faster at max `p99`).
+- **Silent Negative-Lookahead Inversion (`xgrammar 0.2.9`)**: Under `strict_mode=True`, `xgrammar` strips `(?!...)` assertions (`fsm_builder.cc:1330`) without raising an error, accepting explicitly forbidden strings (`"admin"` on `^(?!admin$)[a-z]+$`) and yielding `27 / 500` (`5.4%`) unsound schema acceptances (`0 / 500` in `llguidance`).
+- **MCP Protocol Format Failures (`llguidance 1.11.0`)**: `llguidance` fails to compile `10 / 45` (`22.2%`) official `MCPspec` schemas due to `Unknown format: byte` and `Unknown format: uri-template` (`45 / 45` compile in `xgrammar`).
+- **Backend-Swap Bitmask Non-Equivalence**: Omitted `additionalProperties` defaults to `false` in `xgrammar` `strict_mode=True` vs Draft 2020-12 `true` in `llguidance`, producing live token-bitmask divergences on `94 / 500` (`18.8%`) schemas (`51.7%` of `Kubernetes`).
+
 ## Quickstart
 
 ```bash
+uv tool install --python 3.12 "grammardiff[engines]"
+# or inside an active virtualenv:
 pip install "grammardiff[engines]"
 
 # Audit a JSON Schema, MCP tools/list dump, OpenAI function array, or OpenAPI v3 file
