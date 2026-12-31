@@ -59,6 +59,12 @@ grammardiff = "grammardiff.cli:main"
 [tool.hatch.build.targets.wheel]
 packages = ["src/grammardiff"]
 
+[tool.hatch.build.targets.sdist]
+exclude = [
+  "/issue_drafts",
+  "/dist",
+]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 filterwarnings = [
