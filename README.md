@@ -1,5 +1,9 @@
 # grammardiff
 
+<p align="center">
+  <img src="assets/social-preview.png" alt="grammardiff 500-schema MaskBench and MCPspec CPU differential bitmask audit" width="100%">
+</p>
+
 Zero-GPU, zero-PyTorch differential verifier, BPE bitmask deadlock detector, and JSON-Schema delta-debugger (`ddmin`) for LLM constrained-decoding engines (`xgrammar` and `llguidance`).
 
 Inference stacks (`vLLM`, `SGLang`, `TensorRT-LLM`, `MLC-LLM`, and `Dynamo`) compile JSON Schemas and MCP tool definitions into pushdown automata or Earley lexers. When an engine silently drops a Draft 2020-12 constraint, corrupts RFC 8259 string escapes, diverges on BPE token bitmasks, or hits a 60x compile stall, standard schema linters see nothing because the schema itself is valid JSON Schema. `grammardiff` tests the compiled token-mask automata directly on CPU via DLPack `int32` bitmasks without loading model weights or PyTorch.
