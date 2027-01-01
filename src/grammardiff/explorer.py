@@ -110,48 +110,90 @@ def _is_pure_del_0x7f_divergence(
     return True
 
 
+def _build_single_byte_token_map(tokenizer: TokenizerBundle) -> dict[int, int]:
+    byte_map: dict[int, int] = {}
+    for tid, tb in enumerate(tokenizer.decoded_vocab):
+        if len(tb) == 1 and tid not in tokenizer.special_token_ids and tb[0] not in byte_map:
+            byte_map[tb[0]] = tid
+    return byte_map
+
+
+def _matcher_accepts_byte_seq(
+    m: BackendMatcher,
+    seq: bytes,
+    byte_tids: dict[int, int],
+) -> bool | None:
+    """Test whether matcher `m` accepts `seq` byte-by-byte at its current state, then roll back."""
+    tids: list[int] = []
+    for b in seq:
+        btid = byte_tids.get(b)
+        if btid is None:
+            return None
+        tids.append(btid)
+
+    accepted = 0
+    try:
+        for btid in tids:
+            if not m.accept_token(btid):
+                return False
+            accepted += 1
+        return True
+    finally:
+        if accepted > 0:
+            m.rollback(accepted)
+
+
+_VALID_POST_NEG_ZERO_BYTES = frozenset(b" \t\r\n,}]")
+
+
 def _is_pure_negative_zero_divergence(
     sem_diffs: list[tuple[int, int, int]],
+    xm: BackendMatcher,
     lm: BackendMatcher,
     tokenizer: TokenizerBundle,
 ) -> bool:
-    """Prove behaviorally whether a bitmask diff is solely RFC 8259 `-0` integer handling."""
+    """Prove behaviorally whether a bitmask diff is solely RFC 8259 `-0` integer handling.
+
+    Rejects illegal leading zeros (`-00`..`-09`), float leaks on integer schemas (`-0.0`, `-0e5`),
+    and malformed trailers (`-0abc`), even when single-byte `-` is absent from `sem_diffs`.
+    """
     decoded = tokenizer.decoded_vocab
-    minus_tid: int | None = None
+    byte_tids = _build_single_byte_token_map(tokenizer)
+
     for tid, xb, lb in sem_diffs:
         if not (xb == 0 and lb == 1):
             return False
         tb = decoded[tid]
         if tb == b"-":
-            minus_tid = tid
-        elif tb.startswith(b"-0"):
+            continue
+        if tb.startswith(b"-0"):
             rest = tb[2:]
-            if any(b in b"123456789" for b in rest):
+            # RFC 8259 forbids leading zeros (`-00`..`-09`) unconditionally
+            if rest and rest[0] in b"0123456789":
+                return False
+            # Verify positive counterpart `b"0" + rest` is accepted by XGrammar at this exact state
+            pos_ok = _matcher_accepts_byte_seq(xm, b"0" + rest, byte_tids)
+            if pos_ok is False:
+                return False
+            if pos_ok is None and any(b not in _VALID_POST_NEG_ZERO_BYTES for b in rest):
                 return False
         else:
             return False
 
-    if minus_tid is None:
-        return True
-
-    if not lm.accept_token(minus_tid):
+    # Confirm non-negative numeric context on both engines: XGrammar allows `0` & blocks `-1`;
+    # LLGuidance allows `-0` & blocks `-1` and `-00`.
+    xm_allows_zero = _matcher_accepts_byte_seq(xm, b"0", byte_tids)
+    if xm_allows_zero is False:
         return False
-    try:
-        probe_bm = np.zeros((1, (tokenizer.vocab_size + 31) // 32), dtype=np.int32)
-        lm.fill_bitmask(probe_bm)
-        allows_zero = False
-        allows_nonzero_digit = False
-        for tid in tokenizer.boundary_token_ids:
-            if not _bit_is_set(probe_bm, tid):
-                continue
-            tb = decoded[tid]
-            if tb.startswith(b"0"):
-                allows_zero = True
-            elif tb and tb[0:1] in (b"1", b"2", b"3", b"4", b"5", b"6", b"7", b"8", b"9"):
-                allows_nonzero_digit = True
-        return allows_zero and not allows_nonzero_digit
-    finally:
-        lm.rollback(1)
+    if _matcher_accepts_byte_seq(xm, b"-1", byte_tids) is True:
+        return False
+    if _matcher_accepts_byte_seq(lm, b"-0", byte_tids) is False:
+        return False
+    if _matcher_accepts_byte_seq(lm, b"-1", byte_tids) is True:
+        return False
+    if _matcher_accepts_byte_seq(lm, b"-00", byte_tids) is True:
+        return False
+    return True
 
 
 def _diff_bitmasks_quotient(
@@ -467,7 +509,12 @@ def audit_schema(
                         )
                     else:
                         report.benign_bpe_ff_pruned += len(sem_diffs)
-                elif _is_pure_negative_zero_divergence(sem_diffs, matchers["llguidance"], tok):
+                elif _is_pure_negative_zero_divergence(
+                    sem_diffs,
+                    matchers["xgrammar"],
+                    matchers["llguidance"],
+                    tok,
+                ):
                     if cfg.strict_lexical and not neg_zero_reported:
                         neg_zero_reported = True
                         _emit(

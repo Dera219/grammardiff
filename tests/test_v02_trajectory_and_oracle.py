@@ -2,6 +2,7 @@ r"""Regression and v0.2.0 tests: RFC 8259 SchemaOracle fixes, BPE Trajectory-Sup
 
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 from pathlib import Path
 
@@ -15,7 +16,9 @@ from grammardiff import (
     audit_trajectory_schism,
     run_unicode_and_escape_probes,
 )
+from grammardiff.backends.base import create_backend_sessions
 from grammardiff.cli import main as cli_main
+from grammardiff.explorer import _is_pure_negative_zero_divergence
 from grammardiff.oracle import SchemaOracle
 from grammardiff.tokenizer_bridge import load_tokenizer_bundle
 
@@ -25,8 +28,8 @@ def tok_bundle():
     return load_tokenizer_bundle("builtin:byte-bpe")
 
 
-def test_version_v020() -> None:
-    assert __version__ == "0.2.0"
+def test_version_v021() -> None:
+    assert __version__ == "0.2.1"
 
 
 def test_schema_oracle_rejects_nan_and_infinity() -> None:
@@ -61,6 +64,66 @@ def test_schema_oracle_const_literal_pattern_and_ecma262_digits() -> None:
     oracle_cd = SchemaOracle(sc_class_digits)
     assert oracle_cd.is_valid_json_str('"12_34"')
     assert not oracle_cd.is_valid_json_str('"٢_٣"')
+
+
+def test_ecma262_empty_character_classes_and_inclass_negated_escapes() -> None:
+    """OSS-GRAMMARDIFF-03: ECMA-262 [] / [^] empty character classes and [\\D] / [\\W] inside classes."""
+    assert SchemaOracle.check_schema_syntax({"type": "string", "pattern": "^[]$"}) is None
+    assert SchemaOracle.check_schema_syntax({"type": "string", "pattern": "^[^]+$"}) is None
+    assert SchemaOracle.check_schema_syntax({"type": "string", "pattern": "["}) is not None
+
+    oracle_empty = SchemaOracle({"type": "string", "pattern": "^[]$"})
+    assert not oracle_empty.is_valid_json_str('""')
+    assert not oracle_empty.is_valid_json_str('"]"')
+
+    oracle_empty_star = SchemaOracle({"type": "string", "pattern": "^[]*$"})
+    assert oracle_empty_star.is_valid_json_str('""')
+    assert not oracle_empty_star.is_valid_json_str('"]"')
+
+    oracle_compound = SchemaOracle({"type": "string", "pattern": "[]$]+"})
+    assert not oracle_compound.is_valid_json_str('"]"')
+    assert not oracle_compound.is_valid_json_str('"]$"')
+
+    oracle_any = SchemaOracle({"type": "string", "pattern": "^[^]+$"})
+    assert oracle_any.is_valid_json_str('"a\\nb"')
+    assert not oracle_any.is_valid_json_str('""')
+
+    oracle_inclass_d = SchemaOracle({"type": "string", "pattern": "^[\\D]+$"})
+    assert oracle_inclass_d.is_valid_json_str('"٢٣"')
+    assert not oracle_inclass_d.is_valid_json_str('"23"')
+
+    oracle_neg_inclass_d = SchemaOracle({"type": "string", "pattern": "^[^\\D]+$"})
+    assert oracle_neg_inclass_d.is_valid_json_str('"23"')
+    assert not oracle_neg_inclass_d.is_valid_json_str('"٢٣"')
+
+    oracle_inclass_w = SchemaOracle({"type": "string", "pattern": "^[\\W]+$"})
+    assert oracle_inclass_w.is_valid_json_str('"αβ!"')
+    assert not oracle_inclass_w.is_valid_json_str('"a_1"')
+
+
+def test_negative_zero_filter_rejects_illegal_leading_zeros_and_float_leaks(tok_bundle) -> None:
+    """OSS-GRAMMARDIFF-04: _is_pure_negative_zero_divergence must never suppress -00, -0.0 (on int), or -0abc."""
+    sc_int = {"type": "integer", "minimum": 0}
+    sessions = create_backend_sessions(("xgrammar", "llguidance"), tok_bundle, sc_int, compact_whitespace=True)
+    xm = sessions["xgrammar"].new_matcher()
+    lm = sessions["llguidance"].new_matcher()
+
+    extra_tokens = (b"-0", b"-00", b"-0.0", b"-0abc")
+    base_n = len(tok_bundle.decoded_vocab)
+    ext_tok = replace(
+        tok_bundle,
+        vocab_size=base_n + len(extra_tokens),
+        decoded_vocab=tok_bundle.decoded_vocab + extra_tokens,
+    )
+    tid_neg0 = base_n
+    tid_neg00 = base_n + 1
+    tid_neg0_float = base_n + 2
+    tid_neg0_abc = base_n + 3
+
+    assert _is_pure_negative_zero_divergence([(tid_neg0, 0, 1)], xm, lm, ext_tok) is True
+    assert _is_pure_negative_zero_divergence([(tid_neg00, 0, 1)], xm, lm, ext_tok) is False
+    assert _is_pure_negative_zero_divergence([(tid_neg0_float, 0, 1)], xm, lm, ext_tok) is False
+    assert _is_pure_negative_zero_divergence([(tid_neg0_abc, 0, 1)], xm, lm, ext_tok) is False
 
 
 def test_strict_lexical_surfaces_xgrammar_unpaired_surrogate(tok_bundle) -> None:

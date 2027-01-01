@@ -174,6 +174,8 @@ def _measure_witness_bpe_lattice_and_grpo(
             nxt_ff = pos + len(ff_bytes)
             if ff_bytes and nxt_ff <= L and target_bytes[pos:nxt_ff] == ff_bytes:
                 dp_jf[nxt_ff] += dp_jf[pos]
+                if nxt_ff < L and nxt_ff not in reached_prefix:
+                    reached_prefix[nxt_ff] = reached_prefix[pos] + list(ff_toks)
                 jf_edges_at[pos] = [(ff_toks[0], pos + len(tok.decoded_vocab[ff_toks[0]]))]
             else:
                 jf_edges_at[pos] = prefix_matching
@@ -255,7 +257,7 @@ def _measure_witness_bpe_lattice_and_grpo(
         witness=witness,
         byte_length=L,
         bitmask_valid_bpe_paths=int(dp_bitmask[L]),
-        jump_forward_valid_bpe_paths=int(max(1, dp_jf[L])) if dp_bitmask[L] > 0 else 0,
+        jump_forward_valid_bpe_paths=int(dp_jf[L]) if dp_bitmask[L] > 0 else 0,
         ff_self_contradiction_offsets=ff_contradictions,
         max_bitmask_branching=max_branch,
         root_forced_token_count=root_ff_len,

@@ -16,19 +16,20 @@ _SCHEMA_MAP_KEYWORDS = frozenset(
 
 
 def _ecma262_pattern_to_python(pattern: str) -> str:
-    """Translate ECMA-262 JSON Schema regex escapes and `$` anchors to Python `re` semantics.
+    """Translate ECMA-262 JSON Schema regex escapes, empty classes, and `$` anchors to Python `re`.
 
     1. ECMA-262 `$` without multiline mode matches strictly at end-of-string (`\\Z` in Python `re`),
        whereas Python `re.search` matches `$` before a trailing `\\n`.
-    2. ECMA-262 `\\d`, `\\D`, `\\w`, `\\W` match ASCII-only `[0-9]` and `[A-Za-z0-9_]`, whereas Python
-       `re` without `re.ASCII` matches Unicode digits/word characters (such as Arabic-Indic `٢٣`).
-    3. Handles `[...]` character classes with leading `]` or `^]` accurately.
+    2. ECMA-262 `\\d`, `\\D`, `\\w`, `\\W` match ASCII-only `[0-9]` and `[A-Za-z0-9_]` both outside
+       and inside `[...]` character classes (unlike Python `re` Unicode defaults).
+    3. ECMA-262 treats unescaped `]` right after `[` or `[^` as closing the character class:
+       `[]` is the empty character class (`[^\\s\\S]`) and `[^]` matches any codepoint including `\\n`
+       (`[\\s\\S]`), whereas Python `re` treats leading `]` as a literal character.
     """
     out: list[str] = []
     n = len(pattern)
     i = 0
     in_class = False
-    class_start = -1
 
     while i < n:
         ch = pattern[i]
@@ -39,16 +40,20 @@ def _ecma262_pattern_to_python(pattern: str) -> str:
                     out.append("0-9" if in_class else "[0-9]")
                     i += 2
                     continue
-                if nxt == "D" and not in_class:
-                    out.append("[^0-9]")
+                if nxt == "D":
+                    out.append(r"\x00-\x2f\x3a-\U0010ffff" if in_class else "[^0-9]")
                     i += 2
                     continue
                 if nxt == "w":
                     out.append("A-Za-z0-9_" if in_class else "[A-Za-z0-9_]")
                     i += 2
                     continue
-                if nxt == "W" and not in_class:
-                    out.append("[^A-Za-z0-9_]")
+                if nxt == "W":
+                    out.append(
+                        r"\x00-\x2f\x3a-\x40\x5b-\x5e\x60\x7b-\U0010ffff"
+                        if in_class
+                        else "[^A-Za-z0-9_]"
+                    )
                     i += 2
                     continue
                 out.append("\\")
@@ -60,20 +65,20 @@ def _ecma262_pattern_to_python(pattern: str) -> str:
             continue
 
         if not in_class and ch == "[":
+            if pattern.startswith("[]", i):
+                out.append(r"[^\s\S]")
+                i += 2
+                continue
+            if pattern.startswith("[^]", i):
+                out.append(r"[\s\S]")
+                i += 3
+                continue
             in_class = True
-            class_start = i
             out.append("[")
             i += 1
             continue
 
         if in_class and ch == "]":
-            is_leading_literal = (i == class_start + 1) or (
-                i == class_start + 2 and pattern[class_start + 1] == "^"
-            )
-            if is_leading_literal:
-                out.append(r"\]")
-                i += 1
-                continue
             in_class = False
             out.append("]")
             i += 1
@@ -139,13 +144,14 @@ class SchemaOracle:
 
     def __init__(self, schema: dict[str, Any]) -> None:
         self.schema = schema
-        Draft202012Validator.check_schema(schema)
-        self._validator = Draft202012Validator(_normalize_schema_patterns(schema))
+        normalized = _normalize_schema_patterns(schema)
+        Draft202012Validator.check_schema(normalized)
+        self._validator = Draft202012Validator(normalized)
 
     @staticmethod
     def check_schema_syntax(schema: dict[str, Any]) -> str | None:
         try:
-            Draft202012Validator.check_schema(schema)
+            Draft202012Validator.check_schema(_normalize_schema_patterns(schema))
             return None
         except SchemaError as exc:
             return exc.message

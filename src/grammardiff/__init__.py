@@ -18,7 +18,7 @@ from grammardiff.trajectory_audit import (
     run_unicode_and_escape_probes,
 )
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 __all__ = [
     "AuditConfig",
