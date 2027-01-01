@@ -145,15 +145,15 @@ def test_live_xgrammar_pattern_silently_drops_maxlength(tok_bundle) -> None:
 
 
 def test_live_rfc8259_lexical_asymmetries_under_strict_lexical(tok_bundle) -> None:
-    """Under strict_lexical=True, both XGrammar '-0' integer and LLGuidance 0x7F DEL asymmetries surface."""
-    sc_int = {"type": "integer", "minimum": 0, "maximum": 9}
-    assert audit_schema(sc_int, tokenizer=tok_bundle).findings == []
-    rep_int = audit_schema(sc_int, config=AuditConfig(strict_lexical=True), tokenizer=tok_bundle)
+    """Under strict_lexical=True, both '-0' minimum=0 and LLGuidance 0x7F DEL asymmetries surface."""
+    sc_num = {"type": "number", "minimum": 0, "maximum": 9}
+    assert audit_schema(sc_num, tokenizer=tok_bundle).findings == []
+    rep_num = audit_schema(sc_num, config=AuditConfig(strict_lexical=True), tokenizer=tok_bundle)
     assert any(
         f.kind == FindingKind.BITMASK_DIVERGENCE
         and f.severity == Severity.WARNING
         and "'-0'" in f.message
-        for f in rep_int.findings
+        for f in rep_num.findings
     )
 
     sc_str = {"type": "string"}
@@ -392,3 +392,42 @@ def test_unwrap_mcp_openai_openapi_and_cli_sarif(tmp_path: Path) -> None:
     sarif_data = json.loads(sarif_file.read_text(encoding="utf-8"))
     assert sarif_data["version"] == "2.1.0"
     assert len(sarif_data["runs"][0]["results"]) >= 1
+
+
+def test_schema_oracle_rfc8259_nan_literal_safety_pattern_properties_and_ascii_regex() -> None:
+    from grammardiff.oracle import SchemaOracle
+
+    ora_num = SchemaOracle({"type": "number", "minimum": 0, "maximum": 10})
+    assert ora_num.is_valid_json_str("NaN") is False
+    assert ora_num.is_valid_json_str("Infinity") is False
+    assert ora_num.is_valid_json_str("-Infinity") is False
+    assert ora_num.is_valid_instance(float("nan")) is False
+    assert ora_num.is_valid_json_str("5.5") is True
+
+    ora_const = SchemaOracle({"type": "object", "const": {"pattern": "100$"}})
+    assert ora_const.is_valid_json_str('{"pattern":"100$"}') is True
+
+    ora_prop_named_pattern = SchemaOracle(
+        {
+            "type": "object",
+            "properties": {"pattern": {"type": "string", "const": "100$"}},
+            "required": ["pattern"],
+            "additionalProperties": False,
+        }
+    )
+    assert ora_prop_named_pattern.is_valid_json_str('{"pattern":"100$"}') is True
+
+    ora_pp = SchemaOracle(
+        {
+            "type": "object",
+            "patternProperties": {"^[a-z]+$": {"type": "integer"}},
+            "additionalProperties": False,
+        }
+    )
+    assert ora_pp.is_valid_json_str('{"abc":1}') is True
+    assert ora_pp.is_valid_json_str(json.dumps({"abc\n": 1})) is False
+
+    ora_dig = SchemaOracle({"type": "string", "pattern": r"^\d+$"})
+    assert ora_dig.is_valid_json_str('"23"') is True
+    assert ora_dig.is_valid_json_str('"٢٣"') is False
+

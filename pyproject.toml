@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "grammardiff"
-version = "0.1.0"
-description = "Differential soundness, BPE bitmask deadlock, and compile-latency verifier for LLM constrained-decoding engines (XGrammar and LLGuidance)."
+version = "0.2.0"
+description = "Differential soundness, BPE trajectory-support schism, GRPO clip-collapse, and latency verifier for LLM constrained-decoding engines (XGrammar and LLGuidance)."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }

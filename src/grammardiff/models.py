@@ -24,6 +24,8 @@ class FindingKind(str, Enum):
     BPE_MERGE_STARVATION = "GD008_BPE_MERGE_STARVATION"
     COMPILE_LATENCY_SPIKE = "GD009_COMPILE_LATENCY_SPIKE"
     STRUCTURAL_TAG_DIVERGENCE = "GD010_STRUCTURAL_TAG_DIVERGENCE"
+    TRAJECTORY_SUPPORT_SCHISM = "GD011_TRAJECTORY_SUPPORT_SCHISM"
+    UNPAIRED_UNICODE_SURROGATE = "GD012_UNPAIRED_UNICODE_SURROGATE"
 
 
 @dataclass(frozen=True)
@@ -98,7 +100,7 @@ class AuditReport:
         }
 
 
-def reports_to_sarif(reports: list[AuditReport], version: str = "0.1.0") -> dict[str, Any]:
+def reports_to_sarif(reports: list[AuditReport], version: str = "0.2.0") -> dict[str, Any]:
     """Export findings in SARIF 2.1.0 format for GitHub Code Scanning."""
     rules_seen: dict[str, dict[str, Any]] = {}
     results: list[dict[str, Any]] = []

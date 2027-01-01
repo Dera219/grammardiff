@@ -340,6 +340,24 @@ def audit_schema(
                     )
                 )
 
+    # Surface A2 (strict_lexical=True): Unpaired UTF-16 surrogate escape probe ("\\ud800")
+    if cfg.strict_lexical and oracle.is_valid_json_str('"a"'):
+        surrogate_probe = '"\\ud800"'
+        for eng, sess in active_sessions.items():
+            if sess.accepts_string(surrogate_probe):
+                _emit(
+                    Finding(
+                        kind=FindingKind.UNPAIRED_UNICODE_SURROGATE,
+                        severity=Severity.WARNING,
+                        engine=eng,
+                        message=(
+                            f"{eng} accepted lone unpaired UTF-16 high surrogate {surrogate_probe} "
+                            f"(invalid Unicode scalar under RFC 8259 Section 8.2 / I-JSON RFC 7493)."
+                        ),
+                        witness=surrogate_probe,
+                    )
+                )
+
     # Surface B1: Canonical BPE Merge Starvation along valid witnesses
     mask_words = (tok.vocab_size + 31) // 32
     step_latencies_us: dict[str, list[float]] = {eng: [] for eng in active_sessions}
@@ -371,7 +389,7 @@ def audit_schema(
                                 f"for valid witness {w_pos}"
                             ),
                             witness=w_pos,
-                            prefix_bytes=prefix_accum.decode("utf-8", errors="replace"),
+                            prefix_bytes=prefix_accum.decode("utf-8", errors='replace'),
                             token_id=tid,
                             token_repr=repr(tok_bytes),
                         )

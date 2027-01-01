@@ -12,6 +12,7 @@ from grammardiff.explorer import AuditConfig, audit_schema, extract_schema_targe
 from grammardiff.models import AuditReport, Severity, reports_to_sarif
 from grammardiff.shrinker import shrink_finding
 from grammardiff.tokenizer_bridge import BUILTIN_TOKENIZER_ID, load_tokenizer_bundle
+from grammardiff.trajectory_audit import TrajectoryAuditReport, audit_trajectory_schism
 
 
 def _collect_json_files(path_str: str) -> list[Path]:
@@ -64,10 +65,31 @@ def _print_tty_reports(reports: list[AuditReport]) -> None:
     )
 
 
+def _print_tty_trajectory_reports(reports: list[TrajectoryAuditReport]) -> None:
+    for rep in reports:
+        print(f"[TRAJECTORY] {rep.target_name} (tokenizer={rep.tokenizer_id})")
+        print(
+            f"  max_support_schism_ratio: {rep.max_support_schism_ratio:.1f}x | "
+            f"xgr_ff_self_contradictions: {rep.xgrammar_total_ff_contradictions} | "
+            f"llg_ff_self_contradictions: {rep.llguidance_total_ff_contradictions}"
+        )
+        if rep.unpaired_surrogate_unsound_engines:
+            print(f"  unpaired_utf16_surrogate_unsound: {', '.join(rep.unpaired_surrogate_unsound_engines)}")
+        for st in rep.witness_stats:
+            print(
+                f"  [{st.engine:10s}] len={st.byte_length:3d}B | bitmask_paths={st.bitmask_valid_bpe_paths:<12d} | "
+                f"ff_contradict={st.ff_self_contradiction_offsets:2d} | "
+                f"grpo_unmasked_clip={st.grpo_unmasked_clip_saturation_rate * 100:5.1f}% "
+                f"(consistent={st.grpo_consistent_clip_saturation_rate * 100:4.1f}%) | "
+                f"KL={st.grpo_unmasked_kl_nats:6.2f} nats"
+            )
+        print()
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="grammardiff",
-        description="Differential soundness, BPE bitmask deadlock, and latency verifier for constrained decoding.",
+        description="Differential soundness, BPE trajectory-support schism, and latency verifier for constrained decoding.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -101,7 +123,7 @@ def build_parser() -> argparse.ArgumentParser:
     chk.add_argument(
         "--strict-lexical",
         action="store_true",
-        help="Surface RFC 8259 lexical edge asymmetries ('-0' on minimum=0 integers and 0x7F DEL in strings).",
+        help="Surface RFC 8259 lexical asymmetries ('-0' integers, 0x7F DEL, and unpaired UTF-16 surrogates).",
     )
     chk.add_argument(
         "--shrink",
@@ -127,6 +149,35 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Exit non-zero on warnings as well as errors.",
     )
+
+    trj = sub.add_parser(
+        "trajectory",
+        help="Quantify BPE trajectory-support schism, jump-forward self-contradictions, and GRPO IS clip collapse.",
+    )
+    trj.add_argument("paths", nargs="+", help="One or more .json files or directories.")
+    trj.add_argument(
+        "--tokenizer",
+        default=BUILTIN_TOKENIZER_ID,
+        help="HuggingFace model ID, tokenizer.json path, or builtin:byte-bpe (default).",
+    )
+    trj.add_argument(
+        "--backends",
+        default="xgrammar,llguidance",
+        help="Comma-separated backends to verify (default: xgrammar,llguidance).",
+    )
+    trj.add_argument(
+        "--max-witnesses",
+        type=int,
+        default=4,
+        help="Maximum valid JSON witnesses per schema to enumerate BPE lattices on (default: 4).",
+    )
+    trj.add_argument(
+        "--no-unicode-probes",
+        action="store_true",
+        help="Skip unpaired UTF-16 surrogate and RFC 8259 unicode-escape probes.",
+    )
+    trj.add_argument("--json", dest="json_out", action="store_true", help="Emit JSON report to stdout.")
+
     return parser
 
 
@@ -177,6 +228,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         has_warn = any(any(f.severity == Severity.WARNING for f in r.findings) for r in reports)
         if has_err or (args.fail_on_warnings and has_warn):
             return 1
+        return 0
+
+    if args.command == "trajectory":
+        backends = tuple(b.strip() for b in args.backends.split(",") if b.strip())
+        tok = load_tokenizer_bundle(args.tokenizer)
+        t_reports: list[TrajectoryAuditReport] = []
+        first = True
+        for p_arg in args.paths:
+            for file_path in _collect_json_files(p_arg):
+                payload = json.loads(file_path.read_text(encoding="utf-8"))
+                for tname, schema in extract_schema_targets(payload, str(file_path)):
+                    trep = audit_trajectory_schism(
+                        schema,
+                        target_name=tname,
+                        tokenizer=tok,
+                        backends=backends,
+                        max_witnesses=args.max_witnesses,
+                        include_unicode_probes=(first and not args.no_unicode_probes),
+                    )
+                    first = False
+                    t_reports.append(trep)
+
+        if args.json_out:
+            print(json.dumps([r.to_dict() for r in t_reports], indent=2, ensure_ascii=False))
+        else:
+            _print_tty_trajectory_reports(t_reports)
         return 0
 
     return 0
